@@ -1,0 +1,8 @@
+Item,Qty,Price,Total
+Notebook,3,4.5,=B2*C2
+Pen,10,1.2,=B3*C3
+Desk lamp,1,25,=B4*C4
+Subtotal,,,=SUM(D2:D4)
+"Tax (8%)",,,"=ROUND(D5*0.08,2)"
+Grand total,,,=D5+D6
+Status,,,"=IF(D7>50,""Over budget"",""Within budget"")"
