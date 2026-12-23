@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TB-7 — minimal spreadsheet studio</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 1.25rem; }
+  header { display: flex; flex-wrap: wrap; gap: .75rem; align-items: baseline; }
+  h1 { font-size: 1.35rem; margin: 0; }
+  .sub { opacity: .7; font-size: .9rem; }
+  .bar { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; align-items: center; }
+  button, select { font: inherit; padding: .35rem .7rem; border-radius: .45rem;
+    border: 1px solid #8886; background: transparent; cursor: pointer; }
+  button:hover { background: #8882; }
+  #formula { flex: 1 1 16rem; font: inherit; padding: .4rem .6rem; border-radius: .45rem;
+    border: 1px solid #8886; background: transparent; }
+  #ref { font-weight: 600; min-width: 3rem; }
+  .wrap { overflow: auto; border: 1px solid #8886; border-radius: .6rem; }
+  table { border-collapse: collapse; }
+  th { background: #8882; font-weight: 600; padding: .3rem .5rem; font-size: .8rem; }
+  td { padding: 0; border-top: 1px solid #8883; border-left: 1px solid #8883; }
+  td input { width: 8.5rem; font: inherit; border: 0; background: transparent;
+    padding: .4rem .5rem; box-sizing: border-box; }
+  td input:focus { outline: 2px solid #4a7dff; outline-offset: -2px; }
+  td.error input { color: #c0392b; font-weight: 600; }
+  #status { margin-top: .75rem; font-size: .9rem; opacity: .85; }
+  textarea { width: 100%; min-height: 7rem; font-family: ui-monospace, monospace;
+    margin-top: .75rem; box-sizing: border-box; }
+</style>
+</head>
+<body>
+<header>
+  <h1>TB-7</h1>
+  <span class="sub">A minimal spreadsheet in plain text. Type a value, or a formula like <code>=SUM(B2:B4)</code>.</span>
+</header>
+
+<div class="bar">
+  <span id="ref">A1</span>
+  <input id="formula" aria-label="Formula bar" placeholder="Cell content or formula">
+  <button id="undo" type="button">Undo</button>
+  <button id="redo" type="button">Redo</button>
+  <button id="demo" type="button">Load demo</button>
+  <button id="clear" type="button">Clear</button>
+  <select id="export-format" aria-label="Export format">
+    <option value="csv">CSV</option>
+    <option value="markdown">Markdown</option>
+    <option value="json">JSON</option>
+  </select>
+  <button id="export" type="button">Export below</button>
+</div>
+
+<div class="wrap"><table id="grid" aria-label="Spreadsheet grid"></table></div>
+<p id="status"></p>
+<textarea id="io" aria-label="Import or export text"
+  placeholder="Paste CSV here and press Import, or export the sheet into this box."></textarea>
+<div class="bar"><button id="import" type="button">Import CSV from box</button></div>
+
+<script src="/sheet.js"></script>
+<script>
+(function () {
+  var COLS = 8, ROWS = 16;
+  var sheet = window.TB7.demoSheet();
+  var selected = 'A1';
+  var grid = document.getElementById('grid');
+  var formula = document.getElementById('formula');
+  var refLabel = document.getElementById('ref');
+  var status = document.getElementById('status');
+  var io = document.getElementById('io');
+
+  function render() {
+    var values = sheet.evaluate();
+    var html = '<thead><tr><th></th>';
+    for (var c = 1; c <= COLS; c++) html += '<th>' + window.TB7.numToCol(c) + '</th>';
+    html += '</tr></thead><tbody>';
+    for (var r = 1; r <= ROWS; r++) {
+      html += '<tr><th>' + r + '</th>';
+      for (var c2 = 1; c2 <= COLS; c2++) {
+        var ref = window.TB7.makeRef(c2, r);
+        var v = values[ref];
+        var shown = ref === selected ? sheet.getRaw(ref) : window.TB7.formatValue(v);
+        var isError = typeof v === 'string' && v.charAt(0) === '#';
+        html += '<td class="' + (isError ? 'error' : '') + '">' +
+          '<input data-ref="' + ref + '" value="' +
+          String(shown == null ? '' : shown).replace(/&/g, '&amp;').replace(/"/g, '&quot;') +
+          '" aria-label="' + ref + '"></td>';
+      }
+      html += '</tr>';
+    }
+    grid.innerHTML = html + '</tbody>';
+    refLabel.textContent = selected;
+    formula.value = sheet.getRaw(selected);
+    var s = sheet.stats();
+    status.textContent = s.cells + ' cells · ' + s.formulas + ' formulas · ' +
+      s.errors + ' errors' + (s.errors ? ' — check the red cells' : '');
+    var inputs = grid.querySelectorAll('input');
+    inputs.forEach(function (input) {
+      input.addEventListener('focus', function () {
+        selected = input.dataset.ref;
+        refLabel.textContent = selected;
+        formula.value = sheet.getRaw(selected);
+        input.value = sheet.getRaw(selected);
+      });
+      input.addEventListener('change', function () {
+        sheet.set(input.dataset.ref, input.value);
+        render();
+      });
+      input.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') input.blur();
+      });
+    });
+  }
+
+  formula.addEventListener('change', function () {
+    sheet.set(selected, formula.value);
+    render();
+  });
+  document.getElementById('undo').addEventListener('click', function () { sheet.undo(); render(); });
+  document.getElementById('redo').addEventListener('click', function () { sheet.redo(); render(); });
+  document.getElementById('demo').addEventListener('click', function () {
+    sheet = window.TB7.demoSheet(); render();
+  });
+  document.getElementById('clear').addEventListener('click', function () {
+    sheet = new window.TB7.Sheet('Sheet1'); render();
+  });
+  document.getElementById('export').addEventListener('click', function () {
+    var format = document.getElementById('export-format').value;
+    if (format === 'json') io.value = JSON.stringify(sheet.toJSON(), null, 2);
+    else if (format === 'markdown') io.value = window.TB7.toMarkdownTable(sheet.toRows(true));
+    else io.value = window.TB7.toCSV(sheet.toRows(true));
+  });
+  document.getElementById('import').addEventListener('click', function () {
+    sheet = window.TB7.Sheet.fromRows(window.TB7.parseCSV(io.value), 'Imported');
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
